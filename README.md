@@ -1,87 +1,91 @@
-# 결제 단말기 QA · 다음 손님에게 이전 승인이 표시된다면?
+# Payment Terminal QA · What if the next customer sees the previous approval?
+
+**English** | [한국어](README.ko.md)
 
 [![Checkout QA](https://github.com/qween111666/terminal-payment-qa-demo/actions/workflows/qa.yml/badge.svg)](https://github.com/qween111666/terminal-payment-qa-demo/actions/workflows/qa.yml)
 
-손님 A의 결제가 끝나고 B의 결제가 진행 중일 때 A의 승인 응답이 다시 도착합니다.
-B의 화면에는 **처리 중**이 유지돼야 합니다. 영수증도 더 발행하면 안 됩니다.
+Customer A's payment is done and customer B's payment is in progress. Then A's approval reply arrives again.
+B's screen must stay on **Pending** (processing), and no extra receipt may be printed.
 
-처음에는 정상 모델이 기존 9개 시나리오를 모두 통과했고, 의도적으로 넣은 오류도 5개 모두 검출했습니다.
-그런데 위 사례처럼 동작을 잘못 바꿔도 테스트는 통과했습니다.
-그래서 **같은 추가 오류 6종**을 기존 검사와 확장한 검사에 각각 넣어 비교했습니다.
+At first, the correct model passed all 9 original scenarios, and all 5 intentionally injected faults were caught.
+But when the behavior was broken as in the case above, the tests still passed.
+So I injected **the same 6 extra faults** into the original suite and the extended suite and compared the results.
 
-| 추가로 주입한 오류 | 기존 9개 | 확장 28개 | 어떤 차이를 잡았나 |
+| Extra injected fault | Original 9 | Extended 28 | Difference caught |
 |---|---|---|---|
-| 처리 중 버튼 연타 허용 | 미검출 | T10.2 | 승인 요청 1회 → 2회 |
-| 시간 초과 후 거절 무시 | 미검출 | T11.3 | 거절 대신 확인 중 유지 |
-| 거절 후 새 거래 차단 | 미검출 | T12.3 | 다음 승인 요청 누락 |
-| B 처리 중 A의 응답 수락 | 미검출 | T13.4 | B 승인 오표시, 영수증 1회 → 2회 |
-| 시간 초과가 반복되면 거절 처리 | 미검출 | T14.3 | 미확정 거래를 거절로 확정 |
-| 첫 거래 이후 모든 신규 요청 차단 | T07.3 | T07.3 | 다음 손님의 결제 시작 불가 |
-| **검출 수** | **1/6** | **6/6** | [동일한 오류 구현 비교](faults.py) |
+| Allows repeated taps while pending | Missed | T10.2 | Approval requests 1 → 2 |
+| Ignores a decline after timeout | Missed | T11.3 | Stays on Checking instead of Declined |
+| Blocks new transactions after a decline | Missed | T12.3 | Next approval request missing |
+| Accepts A's reply while B is pending | Missed | T13.4 | B shown as approved, receipts 1 → 2 |
+| Treats repeated timeouts as a decline | Missed | T14.3 | Unresolved transaction settled as declined |
+| Blocks all new requests after the first transaction | T07.3 | T07.3 | Next customer cannot start a payment |
+| **Detected** | **1/6** | **6/6** | [Same fault implementations](faults.py) |
 
-## 1분 안에 재현하기
+## Reproduce in 1 minute
 
-저장소를 내려받아 루트에서 실행합니다. Python 3.10 이상이면 기본 실행에 외부 패키지가 필요 없습니다.
+Clone the repository and run from the root. With Python 3.10 or later, the basic run needs no external packages.
 
 ~~~sh
 python terminal_qa_demo.py --check-regressions --report-dir reports
 ~~~
 
-[시나리오 28개](scenarios.py)의 **116개 확인 지점**에서 화면, 영수증 이벤트 수, 연결 상태, 승인 요청 수를 대조합니다.
-기준 모델은 불일치 0건입니다. 오류 모델은 원래 5종, 위의 6종, 복구·상태 관련 4종을 합쳐 **15종 모두 지정한 지점에서 검출**합니다.
-이 숫자는 정해 둔 오류 집합에 대한 결과입니다.
+Across [28 scenarios](scenarios.py), **116 checkpoints** compare the screen, receipt event count, connection state, and approval request count.
+The reference model has 0 mismatches. The fault models (the original 5, the 6 above, and 4 related to recovery and state) are **all 15 caught at their designated checkpoints**.
+These numbers apply to this fixed set of faults.
 
-브라우저로 `reports/index.html`을 열면 각 이벤트 직후의 기대값과 관측값을 비교할 수 있습니다.
-`reports/junit.xml`에는 단계별 검사 116개와 검출력 검사 15개가 기록됩니다.
-[GitHub Actions 실행 내역](https://github.com/qween111666/terminal-payment-qa-demo/actions/workflows/qa.yml)에서도 실행별 보고서를 받을 수 있습니다.
+Open `reports/index.html` in a browser to compare expected and observed values right after each event.
+`reports/junit.xml` records the 116 step checks and the 15 detection checks.
+You can also download each run's report from [GitHub Actions](https://github.com/qween111666/terminal-payment-qa-demo/actions/workflows/qa.yml).
 
-### 잘못된 후보 버전을 넣어 보기
+The HTML report and the scenario and fault labels in the code are in Korean. IDs such as T13.4 are the same in both languages.
+
+### Try a faulty release candidate
 
 ~~~sh
 python terminal_qa_demo.py --inject AcceptOldReplyDuringPending --report-dir negative
 ~~~
 
-이 명령의 예상 결과는 **BLOCK, 종료 코드 1**입니다. `negative/index.html`에서 T13을 확인하세요.
+The expected result is **BLOCK, exit code 1**. Check T13 in `negative/index.html`.
 
-| 순서 | 입력 | 정상 화면 | 오류 모델 화면 | 정상 / 오류 영수증 수 |
+| Step | Input | Correct screen | Faulty model screen | Receipts (correct / faulty) |
 |---|---|---|---|---|
-| 1 | A 요청 | 처리 중 | 처리 중 | 0 / 0 |
-| 2 | A 승인 | 승인 | 승인 | 1 / 1 |
-| 3 | B 요청 | 처리 중 | 처리 중 | 1 / 1 |
-| 4 | A 승인 재전달 | 처리 중 | **승인** | **1 / 2** |
-| 5 | B 거절 | 거절 | **승인** | **1 / 2** |
+| 1 | A request | Pending | Pending | 0 / 0 |
+| 2 | A approved | Approved | Approved | 1 / 1 |
+| 3 | B request | Pending | Pending | 1 / 1 |
+| 4 | A approval resent | Pending | **Approved** | **1 / 2** |
+| 5 | B declined | Declined | **Approved** | **1 / 2** |
 
-마지막 화면만 보면 B의 거절 처리가 의심됩니다. 단계별로 보면 최초 차이는 **4번째 이벤트의 거래 ID 대조**에서 발생합니다.
-기존 T05는 시간 초과 후의 ‘확인 중’ 상태만 검사해서 ‘처리 중’에만 존재하는 오류를 놓쳤습니다.
+Looking only at the last screen, you would suspect B's decline handling. Step by step, the first difference appears at **the transaction ID check in event 4**.
+The original T05 only checked the Checking state after a timeout, so it missed a fault that exists only in the Pending state.
 
-## 거래 상태와 판단 기준
+## Transaction states and release criteria
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Pending: 온라인 요청
-    Pending --> Checking: 타임아웃 또는 단절 또는 재시작
-    Pending --> Approved: 현재 ID 승인
-    Pending --> Declined: 현재 ID 거절
-    Checking --> Checking: 재시도 또는 재연결
-    Checking --> Approved: 온라인에서 원 거래 승인
-    Checking --> Declined: 온라인에서 원 거래 거절
-    Approved --> Pending: 새 거래
-    Declined --> Pending: 새 거래
+    Idle --> Pending: online request
+    Pending --> Checking: timeout, disconnect, or restart
+    Pending --> Approved: current ID approved
+    Pending --> Declined: current ID declined
+    Checking --> Checking: retry or reconnect
+    Checking --> Approved: original transaction approved online
+    Checking --> Declined: original transaction declined online
+    Approved --> Pending: new transaction
+    Declined --> Pending: new transaction
 ~~~
 
-- **거래 무결성(P0)** — 결제 결과 오표시, 승인 요청 중복, 영수증 중복 등 P0 시나리오가 하나라도 실패하면 `BLOCK`입니다.
-- **거래 흐름(P1)** — 거절 뒤 다음 거래가 막히는 등 P1 실패가 있거나 주입한 오류를 지정 지점에서 놓치면 `HOLD`입니다.
-- **검사 누락** — 결과 집합이 불완전하면 `INCOMPLETE`입니다. `PASS`만 종료 코드 0입니다. 이 기준은 데모용입니다.
+- **Transaction integrity (P0)**: if any P0 scenario fails, such as a wrong payment result, a duplicate approval request, or a duplicate receipt, the result is `BLOCK`.
+- **Transaction flow (P1)**: if a P1 scenario fails, such as the next transaction being blocked after a decline, or an injected fault is missed at its checkpoint, the result is `HOLD`.
+- **Missing checks**: if the result set is incomplete, the result is `INCOMPLETE`. Only `PASS` exits with code 0. These criteria are for this demo.
 
-[단말기 모델](terminal.py)은 한 번에 하나의 거래를 처리합니다. 매 결제 시도에 새 ID를 부여하고, 원 거래 결과가 확정될 때까지 새 요청을 차단한다고 가정합니다.
-오프라인 응답은 무시하며 연결 복구 뒤 재전달된 응답으로 확정합니다. 응답이 끝내 오지 않으면 확인 중에 머뭅니다.
-실서비스에서는 원 거래 조회, 취소 및 수동 복구 정책을 별도로 정의해야 합니다.
+The [terminal model](terminal.py) handles one transaction at a time. It assumes each payment attempt gets a new ID and new requests are blocked until the original transaction's result is settled.
+It ignores replies while offline and settles with the reply resent after the connection recovers. If no reply ever comes, it stays on Checking.
+A real service needs its own policies for original-transaction lookup, cancellation, and manual recovery.
 
-재시작은 메모리의 거래 기록을 JSON으로 직렬화해 새 객체에 복원하는 모의 실험입니다.
-실제 결제망·POS·Android·프린터, 전원 차단 중 저장 실패, 동시성, 실제 시간 지연은 검증 범위 밖입니다.
+A restart is simulated by serializing the in-memory transaction record to JSON and restoring it into a new object.
+Real payment networks, POS, Android, printers, save failures during power loss, concurrency, and real time delays are out of scope.
 
-## 자동 검증
+## Automated verification
 
 ~~~sh
 python -m pip install -r requirements-dev.txt
@@ -89,12 +93,12 @@ python -m pytest -q
 python explore.py
 ~~~
 
-- [pytest](tests/test_checkout.py)로 시나리오, 오류 검출, 재시작, 잘못된 입력, 종료 코드와 보고서의 일치를 확인합니다.
-- [이벤트 조합 검사](explore.py)는 별도의 참조 로직으로 길이 1~6의 **475,880개 이벤트 순서**를 대조합니다. 두 거래 ID의 요청·승인·거절과 타임아웃·단절·복구를 조합하고 이미 접수한 ID의 재사용은 제외합니다. 재시작과 거래별 타이머는 고정 시나리오에서 검사합니다.
-- [원본 9개 시나리오](https://github.com/qween111666/terminal-payment-qa-demo/blob/90b81c50727a4a35b552c386a9ffbc1d37f347cc/terminal_qa_demo.py#L13-L52)의 입력과 기대값은 T01~T09에 유지했습니다.
+- [pytest](tests/test_checkout.py) checks scenarios, fault detection, restarts, invalid input, and that exit codes match the reports.
+- The [event combination check](explore.py) compares **475,880 event sequences** of length 1 to 6 against separate reference logic. It combines requests, approvals, and declines for two transaction IDs with timeouts, disconnects, and recoveries, and excludes reuse of an ID already accepted. Restarts and per-transaction timers are checked in fixed scenarios.
+- The inputs and expected values of the [original 9 scenarios](https://github.com/qween111666/terminal-payment-qa-demo/blob/90b81c50727a4a35b552c386a9ffbc1d37f347cc/terminal_qa_demo.py#L13-L52) are kept as T01 to T09.
 
-## AI 활용
+## Use of AI
 
-Codex를 활용해 가상 상태 모델, 테스트, 오류 주입, 결과 보고서를 구현했습니다.
-기대값은 모델 출력과 별도로 명시하고, 같은 검사에 정상 모델과 의도적으로 동작을 바꾼 모델을 넣어 검출 결과를 비교했습니다.
-모든 거래 데이터는 가상입니다.
+I used Codex to implement the simulated state model, tests, fault injection, and result reports.
+Expected values are written separately from the model output, and the same checks are run on both the correct model and models with intentionally changed behavior to compare detection results.
+All transaction data is fictional.
